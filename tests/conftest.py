@@ -8,9 +8,16 @@ tests. Anything marked @pytest.fixture here can be used by any test,
 just by naming it as a parameter, e.g. def test_x(spark, test_schema):
 """
 
+# os / shutil: create and delete the temporary landing folders.
+import os
+import shutil
+
 # sys: gives access to sys.path, the list of folders Python searches
 # when you import something.
 import sys
+
+# uuid: random names, so every test gets a folder nobody has used before.
+import uuid
 
 # Path: works with file paths as objects,
 # e.g. "the folder two levels above this file".
@@ -85,3 +92,26 @@ def test_schema(spark):
     #   f"{test_schema}.bronze_customers_idempotency"
     #   -> "olist.test.bronze_customers_idempotency"
     return TEST_SCHEMA
+
+
+# ----------------------------------------------------------------------
+# Fixture: landing_dir
+# ----------------------------------------------------------------------
+# Gives each test its OWN empty landing folder with a random name,
+# then deletes it afterwards.
+# Why: deleting and recreating the same file path on every run confuses
+# Databricks' file caching ("The file might have been updated during
+# query execution"). A fresh path each time means nothing old can be
+# cached, and tests can never see each other's files.
+# No scope given = the default "function" scope: a new folder per test.
+@pytest.fixture
+def landing_dir():
+    # uuid4().hex = a random 32-character name, different every time.
+    path = f"/Volumes/olist/test/files/landing_{uuid.uuid4().hex}"
+    os.makedirs(path)
+
+    # yield: hand the path to the test, then pause here until it finishes.
+    yield path
+
+    # Clean-up: runs after the test, whether it passed or failed.
+    shutil.rmtree(path, ignore_errors=True)

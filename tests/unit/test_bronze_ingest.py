@@ -15,9 +15,6 @@ broken rule.
 # os: create folders for the fake landed file.
 import os
 
-# shutil: delete a folder and everything in it (clean-up between runs).
-import shutil
-
 # date: build the expected date to compare against.
 from datetime import date
 
@@ -91,19 +88,18 @@ def test_parse_snapshot_date_rejects_non_date_folder():
 # test_schema fixtures from conftest.py by naming them as parameters.
 
 
-def test_ingesting_twice_does_not_duplicate(spark, test_schema):
+def test_ingesting_twice_does_not_duplicate(spark, test_schema, landing_dir):
     # --- Arrange: set up known inputs ---
 
-    # Test-only locations: the test volume and test schema.
-    # Never real landing or Bronze, so this can't create fake deliveries.
-    landing = "/Volumes/olist/test/files/landing_idempotency"
+    # Test-only locations: a fresh, empty landing folder made just for
+    # this test run (landing_dir fixture in conftest.py), and a table in
+    # the test schema. Never real landing or Bronze.
+    landing = landing_dir
     table = f"{test_schema}.bronze_customers_idempotency"
 
-    # Clean slate: remove leftovers from previous runs.
-    # Without this, a second test run would find rows already there,
-    # and the test would fail for the wrong reason.
-    # ignore_errors=True: don't fail if the folder doesn't exist yet.
-    shutil.rmtree(landing, ignore_errors=True)
+    # Clean slate for the table: a previous run may have left rows in it,
+    # and the test would then fail for the wrong reason.
+    # (The folder needs no clean-up: it's brand new every run.)
     spark.sql(f"DROP TABLE IF EXISTS {table}")
 
     # Create one tiny landed file using the same layout as real landing:
@@ -146,16 +142,15 @@ def test_ingesting_twice_does_not_duplicate(spark, test_schema):
 # Bronze must refuse it, not quietly fill that column with NULLs.
 
 
-def test_missing_column_fails_and_writes_nothing(spark, test_schema):
+def test_missing_column_fails_and_writes_nothing(spark, test_schema, landing_dir):
     # --- Arrange ---
 
-    # Own folder and table, so this test can't interfere with the
-    # idempotency test.
-    landing = "/Volumes/olist/test/files/landing_missing_column"
+    # Own fresh folder and own table, so this test can't interfere with
+    # the others.
+    landing = landing_dir
     table = f"{test_schema}.bronze_customers_missing_column"
 
-    # Clean slate, so the result is the same every run.
-    shutil.rmtree(landing, ignore_errors=True)
+    # Clean slate for the table, so the result is the same every run.
     spark.sql(f"DROP TABLE IF EXISTS {table}")
 
     # A file with customer_state left out of both the header and the row.
@@ -182,29 +177,33 @@ def test_missing_column_fails_and_writes_nothing(spark, test_schema):
     # so it must not exist.
     assert not spark.catalog.tableExists(table)
 
-def test_extra_column_fails_and_writes_nothing(spark, test_schema):
-      # --- Arrange ---
 
-      # Own folder and table, so this test can't interfere with the others.
-      landing = "/Volumes/olist/test/files/landing_extra_column"
-      table = f"{test_schema}.bronze_customers_extra_column"
+def test_extra_column_fails_and_writes_nothing(spark, test_schema, landing_dir):
+    # --- Arrange ---
 
-      # Clean slate, so the result is the same every run.
-      shutil.rmtree(landing, ignore_errors=True)
-      spark.sql(f"DROP TABLE IF EXISTS {table}")
+    # Own fresh folder and own table, so this test can't interfere with
+    # the others.
+    landing = landing_dir
+    table = f"{test_schema}.bronze_customers_extra_column"
 
-      # A file with all 5 expected columns PLUS one the supplier added.
-      folder = f"{landing}/2026-01-01"
-      os.makedirs(folder)
-      with open(f"{folder}/customers.csv", "w") as f:
-          f.write("customer_id,customer_unique_id,customer_zip_code_prefix,customer_city,customer_state,customer_email\n")
-          f.write("c1,u1,01001,sao paulo,SP,a@b.com\n")
+    # Clean slate for the table, so the result is the same every run.
+    spark.sql(f"DROP TABLE IF EXISTS {table}")
 
-      # --- Act + Assert ---
+    # A file with all 5 expected columns PLUS one the supplier added.
+    folder = f"{landing}/2026-01-01"
+    os.makedirs(folder)
+    with open(f"{folder}/customers.csv", "w") as f:
+        f.write(
+            "customer_id,customer_unique_id,customer_zip_code_prefix,"
+            "customer_city,customer_state,customer_email\n"
+        )
+        f.write("c1,u1,01001,sao paulo,SP,a@b.com\n")
 
-      # Must fail, and the message must name the unexpected column.
-      with pytest.raises(ValueError, match="customer_email"):
-          ingest_new_files(spark, landing, table, COLUMNS)
+    # --- Act + Assert ---
 
-      # Checked before writing, so nothing reached Bronze.
-      assert not spark.catalog.tableExists(table)
+    # Must fail, and the message must name the unexpected column.
+    with pytest.raises(ValueError, match="customer_email"):
+        ingest_new_files(spark, landing, table, COLUMNS)
+
+    # Checked before writing, so nothing reached Bronze.
+    assert not spark.catalog.tableExists(table)
