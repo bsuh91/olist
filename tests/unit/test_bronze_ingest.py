@@ -181,3 +181,30 @@ def test_missing_column_fails_and_writes_nothing(spark, test_schema):
     # The table was dropped above and the load failed,
     # so it must not exist.
     assert not spark.catalog.tableExists(table)
+
+def test_extra_column_fails_and_writes_nothing(spark, test_schema):
+      # --- Arrange ---
+
+      # Own folder and table, so this test can't interfere with the others.
+      landing = "/Volumes/olist/test/files/landing_extra_column"
+      table = f"{test_schema}.bronze_customers_extra_column"
+
+      # Clean slate, so the result is the same every run.
+      shutil.rmtree(landing, ignore_errors=True)
+      spark.sql(f"DROP TABLE IF EXISTS {table}")
+
+      # A file with all 5 expected columns PLUS one the supplier added.
+      folder = f"{landing}/2026-01-01"
+      os.makedirs(folder)
+      with open(f"{folder}/customers.csv", "w") as f:
+          f.write("customer_id,customer_unique_id,customer_zip_code_prefix,customer_city,customer_state,customer_email\n")
+          f.write("c1,u1,01001,sao paulo,SP,a@b.com\n")
+
+      # --- Act + Assert ---
+
+      # Must fail, and the message must name the unexpected column.
+      with pytest.raises(ValueError, match="customer_email"):
+          ingest_new_files(spark, landing, table, COLUMNS)
+
+      # Checked before writing, so nothing reached Bronze.
+      assert not spark.catalog.tableExists(table)
